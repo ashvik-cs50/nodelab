@@ -1,0 +1,1536 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NODELAB</title>
+<style>
+:root {
+  --bg:#101318;--panel:#171b22;--panel2:#202630;
+  --line:#303946;--text:#e9eef5;--muted:#8995a5;
+  --green:#a4f06b;--blue:#70b7ff;--red:#ff7777;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,system-ui,sans-serif;overflow:hidden}
+button{font:inherit;color:inherit;cursor:pointer}
+#app{height:100vh;display:grid;grid-template-rows:58px 1fr}
+header{display:flex;align-items:center;gap:16px;padding:0 17px;background:#151920;border-bottom:1px solid var(--line);z-index:3}
+.brand{font-weight:900;letter-spacing:2px}.brand span{color:var(--green)}
+.modes{display:flex;gap:5px}
+.mode,.action{background:transparent;border:1px solid transparent;border-radius:7px;padding:8px 11px;font-size:12px;color:var(--muted)}
+.mode.active{background:#252d34;border-color:#3b4652;color:var(--green)}
+.action{background:var(--panel2);border-color:var(--line);color:var(--text)}
+.action:hover,.mode:hover{border-color:var(--green)}
+.right{margin-left:auto;display:flex;gap:7px}
+#workspace{display:grid;grid-template-columns:180px minmax(0,1fr) 220px;min-height:0}
+aside{background:var(--panel);overflow:auto}
+#palette{border-right:1px solid var(--line);padding:13px 10px}
+#inspector{border-left:1px solid var(--line);padding:14px}
+.section{font-size:10px;letter-spacing:1.5px;color:var(--muted);font-weight:800;margin:8px 5px 12px}
+.group{margin-bottom:20px}
+.paletteGrid{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+.item{height:73px;background:#202630;border:1px solid #303946;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
+.item:hover{border-color:var(--green)}
+.item svg{width:38px;height:30px}
+.item span{font-size:9px;letter-spacing:.5px;color:#c9d2df}
+#stage{position:relative;min-width:0;min-height:0}
+canvas{width:100%;height:100%;display:block;touch-action:none}
+#toolbar{position:absolute;top:12px;left:12px;display:flex;gap:5px;align-items:center}
+#toolbar button{width:32px;height:30px;background:#202630eF;border:1px solid #3a4552;border-radius:6px;font-size:16px}
+#zoomValue{background:#202630eF;border:1px solid #3a4552;border-radius:6px;padding:7px 9px;font-size:10px;color:#cbd5e1;min-width:54px;text-align:center}
+#status{position:absolute;top:16px;right:15px;color:var(--muted);font-size:10px;max-width:45%;text-align:right}
+#hint{position:absolute;bottom:13px;left:14px;color:#758091;font-size:10px;pointer-events:none}
+#inspector h3{font-size:13px;margin:5px 0 15px}
+#inspector p{font-size:11px;line-height:1.6;color:var(--muted)}
+.property{margin:14px 0}
+.property label{display:block;font-size:10px;color:var(--muted);margin-bottom:6px}
+.property input,.property select{width:100%;padding:8px;background:#222a34;color:var(--text);border:1px solid #3b4653;border-radius:6px}
+.wide{width:100%;margin-top:8px}
+#readout{padding:9px;background:#202630;border:1px solid #303946;border-radius:7px;font-size:11px;line-height:1.7;white-space:pre-wrap}
+@media(max-width:760px){
+ #workspace{grid-template-columns:115px 1fr}
+ #inspector{display:none}
+ .mode{font-size:10px;padding:7px 5px}
+ .brand{font-size:13px}
+ header{gap:8px;padding:0 8px}
+}
+</style>
+</head>
+<body>
+<div id="app">
+<header>
+  <div class="brand">NODE<span>LAB</span></div>
+  <nav class="modes">
+    <button class="mode active" data-mode="logic">Logic</button>
+    <button class="mode" data-mode="electronics">Electronics</button>
+    <button class="mode" data-mode="network">Network</button>
+    <button class="mode" data-mode="physics">Physics</button>
+  </nav>
+  <div class="right">
+    <button class="action" id="run">▶ Run</button>
+    <button class="action" id="clear">Clear</button>
+  </div>
+</header>
+
+<div id="workspace">
+  <aside id="palette">
+    <div class="section">COMPONENTS</div>
+    <div id="paletteContent"></div>
+  </aside>
+
+  <main id="stage">
+    <canvas id="canvas"></canvas>
+    <div id="toolbar">
+      <button id="zoomIn" title="Zoom in">+</button>
+      <button id="zoomOut" title="Zoom out">−</button>
+      <button id="resetView" title="Reset view">⌂</button>
+      <span id="zoomValue">100%</span>
+    </div>
+    <div id="status">READY</div>
+    <div id="hint">Drag components · Connect green to blue · Select wires to delete · Space + drag to pan</div>
+  </main>
+
+  <aside id="inspector">
+    <div class="section">INSPECTOR</div>
+    <div id="inspectorContent"><p>Select a component or wire.</p></div>
+  </aside>
+</div>
+</div>
+
+<script>
+"use strict";
+
+/* --------------------------------
+   DOM AND APP STATE
+-------------------------------- */
+
+const canvas = document.querySelector("#canvas");
+const ctx = canvas.getContext("2d");
+const stage = document.querySelector("#stage");
+const palette = document.querySelector("#paletteContent");
+const inspector = document.querySelector("#inspectorContent");
+const statusEl = document.querySelector("#status");
+const zoomLabel = document.querySelector("#zoomValue");
+
+let mode = "logic";
+let nodes = [];
+let wires = [];
+let ropes = [];
+
+let selected = null;
+let selectedWire = null;
+
+let nextId = 1;
+let running = false;
+
+let scale = 1;
+let offset = {x:0,y:0};
+
+let dragNode = null;
+let connectFrom = null;
+let panning = false;
+let spaceDown = false;
+
+let pointer = {x:0,y:0};
+let lastPointer = {x:0,y:0};
+let animationTime = 0;
+let lastFrame = 0;
+
+const ropePoints = new Map();
+
+/* --------------------------------
+   COMPONENT CATALOG
+-------------------------------- */
+
+const catalog = {
+ logic:[
+  ["INPUT","input"],["OUTPUT","output"],
+  ["AND","and"],["OR","or"],["NOT","not"],
+  ["XOR","xor"],["NAND","nand"],["NOR","nor"],["XNOR","xnor"]
+ ],
+ electronics:[
+  ["BATTERY","battery"],["GROUND","ground"],["SWITCH","switch"],
+  ["RESISTOR","resistor"],["LED","led"],["CAPACITOR","capacitor"],["DIODE","diode"]
+ ],
+ network:[
+  ["COMPUTER","computer"],["ROUTER","router"],
+  ["SWITCH","netswitch"],["SERVER","server"]
+ ],
+ physics:[
+  ["ANCHOR","anchor"],["WEIGHT","weight"],["POINT","point"]
+ ]
+};
+
+const gateTypes = ["and","or","not","xor","nand","nor","xnor"];
+
+function isGate(n) {
+ return gateTypes.includes(n.type);
+}
+
+function isLogic(n) {
+ return ["input","output",...gateTypes].includes(n.type);
+}
+
+/* --------------------------------
+   ICONS
+-------------------------------- */
+
+function svgIcon(type) {
+ const s = 'fill="none" stroke="#cbd5e1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
+
+ const paths = {
+  input:`<circle cx="18" cy="15" r="9" ${s}/><path d="M18 10V20M13 15H23" ${s}/>`,
+  output:`<circle cx="18" cy="15" r="9" ${s}/><circle cx="18" cy="15" r="3" ${s}/>`,
+  and:`<path d="M5 3V27H17A12 12 0 0 0 17 3Z" ${s}/><path d="M0 10H5M0 20H5M29 15H38" ${s}/>`,
+  or:`<path d="M5 3Q17 15 5 27Q24 27 34 15Q24 3 5 3Z" ${s}/><path d="M0 10H9M0 20H9M34 15H38" ${s}/>`,
+  not:`<path d="M5 3L5 27L29 15Z" ${s}/><circle cx="33" cy="15" r="3" ${s}/><path d="M0 15H5M36 15H39" ${s}/>`,
+  xor:`<path d="M9 3Q21 15 9 27Q28 27 37 15Q28 3 9 3Z" ${s}/><path d="M3 3Q15 15 3 27M0 10H8M0 20H8" ${s}/>`,
+  nand:`<path d="M5 3V27H17A12 12 0 0 0 17 3Z" ${s}/><circle cx="32" cy="15" r="3" ${s}/>`,
+  nor:`<path d="M5 3Q17 15 5 27Q24 27 34 15Q24 3 5 3Z" ${s}/><circle cx="37" cy="15" r="3" ${s}/>`,
+  xnor:`<path d="M9 3Q21 15 9 27Q28 27 37 15Q28 3 9 3Z" ${s}/><path d="M3 3Q15 15 3 27" ${s}/><circle cx="40" cy="15" r="3" ${s}/>`,
+  battery:`<path d="M3 15H13M25 15H36M13 5V25M25 9V21" ${s}/>`,
+  ground:`<path d="M18 2V12M7 12H29M11 18H25M15 24H21" ${s}/>`,
+  resistor:`<path d="M1 15H7L12 6L18 24L24 6L30 24L35 15H39" ${s}/>`,
+  led:`<path d="M2 15H12M12 6V24L27 15Z M27 6V24M29 6L36 0M33 0H36V3" ${s}/>`,
+  switch:`<path d="M2 20H11L27 7M29 20H38" ${s}/>`,
+  capacitor:`<path d="M18 2V10M8 10H28M8 20H28M18 20V28" ${s}/>`,
+  diode:`<path d="M2 15H12L26 6V24L12 15M26 6V24M26 15H38" ${s}/>`,
+  computer:`<rect x="3" y="2" width="31" height="21" rx="2" ${s}/><path d="M18 23V28M10 28H26" ${s}/>`,
+  router:`<rect x="4" y="13" width="30" height="13" rx="3" ${s}/><path d="M10 13V3M28 13V3" ${s}/>`,
+  netswitch:`<rect x="3" y="7" width="32" height="18" rx="3" ${s}/><path d="M9 13H29M9 19H29" ${s}/>`,
+  server:`<rect x="7" y="2" width="24" height="10" rx="2" ${s}/><rect x="7" y="17" width="24" height="10" rx="2" ${s}/>`,
+  anchor:`<path d="M18 2V23M8 11H28M4 20Q18 32 32 20" ${s}/>`,
+  weight:`<path d="M10 7H26L32 26H4Z" ${s}/>`,
+  point:`<circle cx="18" cy="15" r="8" ${s}/>`
+ };
+
+ return `<svg viewBox="0 0 42 30">${paths[type] || paths.point}</svg>`;
+}
+
+function buildPalette() {
+ palette.innerHTML = "";
+
+ const groups = mode === "logic"
+  ? [
+    {name:"SIGNALS",items:catalog.logic.slice(0,2)},
+    {name:"LOGIC GATES",items:catalog.logic.slice(2)}
+   ]
+  : [{name:"COMPONENTS",items:catalog[mode]}];
+
+ groups.forEach(group => {
+  const wrap = document.createElement("div");
+  wrap.className = "group";
+  wrap.innerHTML = `
+   <div class="section">${group.name}</div>
+   <div class="paletteGrid"></div>
+  `;
+
+  const grid = wrap.querySelector(".paletteGrid");
+
+  group.items.forEach(([label,type]) => {
+   const button = document.createElement("button");
+   button.className = "item";
+   button.innerHTML = svgIcon(type) + `<span>${label}</span>`;
+   button.addEventListener("click",() => addNode(type));
+   grid.appendChild(button);
+  });
+
+  palette.appendChild(wrap);
+ });
+}
+
+/* --------------------------------
+   NODE CREATION
+-------------------------------- */
+
+function addNode(type,x,y) {
+ const n = {
+  id:nextId++,
+  type,
+  x:x ?? (stage.clientWidth/2-offset.x)/scale,
+  y:y ?? (stage.clientHeight/2-offset.y)/scale,
+  value:false,
+  name:type.toUpperCase(),
+  voltage:5,
+  resistance:220,
+  mass:1
+ };
+
+ nodes.push(n);
+ selected = n;
+ selectedWire = null;
+
+ if(type === "anchor" || type === "point" || type === "weight") {
+  ropePoints.set(n.id,{
+   x:n.x,y:n.y,vx:0,vy:0
+  });
+ }
+
+ updateInspector();
+ draw();
+}
+
+function nodeSize(n) {
+ if(isGate(n)) return {w:90,h:60};
+ if(n.type === "input" || n.type === "output") return {w:55,h:55};
+ return {w:100,h:70};
+}
+
+function gateInputCount(n) {
+ return n.type === "not" ? 1 : 2;
+}
+
+function inputCount(n) {
+ if(isGate(n)) return gateInputCount(n);
+ if(["input","battery","ground","anchor"].includes(n.type)) return 0;
+ return 1;
+}
+
+function outputAllowed(n) {
+ return !["output","ground","anchor","weight"].includes(n.type);
+}
+
+function inputAllowed(n) {
+ return !["input","battery","anchor"].includes(n.type);
+}
+
+/* --------------------------------
+   PORT LOCATIONS
+-------------------------------- */
+
+function port(n,kind,index=0) {
+ if(isGate(n)) {
+  if(kind === "out") return {x:n.x+38,y:n.y};
+
+  return {
+   x:n.x-38,
+   y:n.y+(gateInputCount(n)===1?0:index===0?-12:12)
+  };
+ }
+
+ if(n.type === "input") return {x:n.x+25,y:n.y};
+ if(n.type === "output") return {x:n.x-25,y:n.y};
+
+ if(n.type === "ground") return {x:n.x,y:n.y-25};
+
+ const half = nodeSize(n).w/2;
+
+ return kind === "out"
+  ? {x:n.x+half,y:n.y}
+  : {x:n.x-half,y:n.y};
+}
+
+function screen(p) {
+ return {
+  x:p.x*scale+offset.x,
+  y:p.y*scale+offset.y
+ };
+}
+
+function worldFromEvent(e) {
+ const rect = canvas.getBoundingClientRect();
+
+ return {
+  x:(e.clientX-rect.left-offset.x)/scale,
+  y:(e.clientY-rect.top-offset.y)/scale
+ };
+}
+
+/* --------------------------------
+   WIRING
+-------------------------------- */
+
+function source(w) {
+ return nodes.find(n => n.id === w.from);
+}
+
+function target(w) {
+ return nodes.find(n => n.id === w.to);
+}
+
+function incoming(n,index=0) {
+ return wires.find(w => w.to === n.id && w.input === index);
+}
+
+function connectedTo(start,targetId,seen=new Set()) {
+ if(start === targetId) return true;
+ if(seen.has(start)) return false;
+
+ seen.add(start);
+
+ return wires
+  .filter(w => w.from === start)
+  .some(w => connectedTo(w.to,targetId,seen));
+}
+
+function connect(a,b,index) {
+ if(!a || !b || a.id === b.id) return false;
+ if(!outputAllowed(a) || !inputAllowed(b)) return false;
+
+ if(mode === "logic" && (!isLogic(a) || !isLogic(b))) return false;
+
+ if(mode === "electronics") {
+  const allowedSources = ["battery","switch","resistor","led","diode","capacitor"];
+  const allowedTargets = ["switch","resistor","led","diode","capacitor","ground"];
+
+  if(!allowedSources.includes(a.type) || !allowedTargets.includes(b.type)) return false;
+ }
+
+ if(mode === "network") {
+  const allowed = ["computer","router","netswitch","server"];
+  if(!allowed.includes(a.type) || !allowed.includes(b.type)) return false;
+ }
+
+ if(mode === "physics") {
+  const allowed = ["anchor","point","weight"];
+  if(!allowed.includes(a.type) || !allowed.includes(b.type)) return false;
+ }
+
+ if(mode === "logic" && connectedTo(b.id,a.id)) return false;
+
+ wires = wires.filter(w => !(w.to === b.id && w.input === index));
+
+ const wire = {
+  id:nextId++,
+  from:a.id,
+  to:b.id,
+  input:index
+ };
+
+ wires.push(wire);
+
+ if(mode === "physics") createRope(a,b);
+
+ return true;
+}
+
+function findPort(p,kind) {
+ let best = null;
+ let distance = 16/scale;
+
+ nodes.forEach(n => {
+  if(kind === "out" && !outputAllowed(n)) return;
+  if(kind === "in" && !inputAllowed(n)) return;
+
+  const count = kind === "in" ? Math.max(1,inputCount(n)) : 1;
+
+  for(let i=0;i<count;i++) {
+   const q = port(n,kind,i);
+   const d = Math.hypot(p.x-q.x,p.y-q.y);
+
+   if(d < distance) {
+    distance = d;
+    best = {node:n,index:i};
+   }
+  }
+ });
+
+ return best;
+}
+
+function hitNode(p) {
+ for(let i=nodes.length-1;i>=0;i--) {
+  const n = nodes[i];
+  const s = nodeSize(n);
+
+  if(
+   Math.abs(p.x-n.x) < s.w/2 &&
+   Math.abs(p.y-n.y) < s.h/2
+  ) return n;
+ }
+
+ return null;
+}
+
+function hitWire(p) {
+ for(let i=wires.length-1;i>=0;i--) {
+  const w = wires[i];
+  const a = source(w);
+  const b = target(w);
+
+  if(!a || !b) continue;
+
+  const p1 = port(a,"out");
+  const p2 = port(b,"in",w.input);
+  const dx = Math.max(40,Math.abs(p2.x-p1.x)*.45);
+
+  for(let t=0;t<=1;t+=.04) {
+   const mt = 1-t;
+
+   const x =
+    mt**3*p1.x +
+    3*mt*mt*t*(p1.x+dx) +
+    3*mt*t*t*(p2.x-dx) +
+    t**3*p2.x;
+
+   const y =
+    mt**3*p1.y +
+    3*mt*mt*t*p1.y +
+    3*mt*t*t*p2.y +
+    t**3*p2.y;
+
+   if(Math.hypot(p.x-x,p.y-y) < 9/scale) return w;
+  }
+ }
+
+ return null;
+}
+
+/* --------------------------------
+   LOGIC SIMULATION
+-------------------------------- */
+
+function logicValue(n,visited=new Set()) {
+ if(!n || visited.has(n.id)) return false;
+
+ visited.add(n.id);
+
+ if(n.type === "input") return !!n.value;
+
+ function get(i) {
+  const w = incoming(n,i);
+  return w ? logicValue(source(w),new Set(visited)) : false;
+ }
+
+ if(isGate(n)) {
+  const a = get(0);
+  const b = get(1);
+
+  switch(n.type) {
+   case "and": return a && b;
+   case "or": return a || b;
+   case "not": return !a;
+   case "xor": return a !== b;
+   case "nand": return !(a && b);
+   case "nor": return !(a || b);
+   case "xnor": return a === b;
+  }
+ }
+
+ if(n.type === "output") return get(0);
+
+ return false;
+}
+
+/* --------------------------------
+   ELECTRONICS SIMULATION
+-------------------------------- */
+
+function electronicsPowered(n,visited=new Set()) {
+ if(!n || visited.has(n.id)) return false;
+
+ visited.add(n.id);
+
+ if(n.type === "battery") return true;
+ if(n.type === "ground") return false;
+
+ const w = wires.find(w => w.to === n.id);
+ if(!w) return false;
+
+ const a = source(w);
+ if(!a) return false;
+
+ if(a.type === "ground") return false;
+ if(a.type === "switch" && !a.value) return false;
+
+ if(a.type === "battery") return true;
+
+ return electronicsPowered(a,visited) || (a.type === "switch" && a.value);
+}
+
+function circuitReport() {
+ const leds = nodes.filter(n => n.type === "led");
+ const lit = leds.filter(electronicsPowered);
+ const batteries = nodes.filter(n => n.type === "battery");
+
+ return (
+  `${lit.length} / ${leds.length} LEDs powered\n` +
+  `${batteries.length} battery source(s)\n` +
+  `${wires.length} connections\n\n` +
+  "Educational simplified circuit model. This does not calculate real current or voltage drops."
+ );
+}
+
+/* --------------------------------
+   NETWORK SIMULATION
+-------------------------------- */
+
+function networkReport() {
+ const devices = nodes.filter(n =>
+  ["computer","router","netswitch","server"].includes(n.type)
+ );
+
+ const seen = new Set();
+ const groups = [];
+
+ devices.forEach(n => {
+  if(seen.has(n.id)) return;
+
+  const group = [];
+  const stack = [n.id];
+  seen.add(n.id);
+
+  while(stack.length) {
+   const id = stack.pop();
+   group.push(id);
+
+   wires.forEach(w => {
+    const other =
+     w.from === id ? w.to :
+     w.to === id ? w.from : null;
+
+    if(other && !seen.has(other)) {
+     seen.add(other);
+     stack.push(other);
+    }
+   });
+  }
+
+  groups.push(group);
+ });
+
+ return (
+  `${devices.length} network devices\n` +
+  `${wires.length} connections\n` +
+  `${groups.length} connected group(s)\n` +
+  groups.map((g,i)=>`Network ${i+1}: ${g.length} device(s)`).join("\n")
+ );
+}
+
+/* --------------------------------
+   PHYSICS ROPE SIMULATION
+-------------------------------- */
+
+function createRope(a,b) {
+ if(!a || !b) return;
+
+ if(!ropePoints.has(a.id)) {
+  ropePoints.set(a.id,{x:a.x,y:a.y,vx:0,vy:0});
+ }
+
+ if(!ropePoints.has(b.id)) {
+  ropePoints.set(b.id,{x:b.x,y:b.y,vx:0,vy:0});
+ }
+
+ const key = [a.id,b.id].sort((x,y)=>x-y).join("-");
+
+ if(ropes.some(r=>r.key===key)) return;
+
+ const pa = ropePoints.get(a.id);
+ const pb = ropePoints.get(b.id);
+
+ ropes.push({
+  key,
+  a:a.id,
+  b:b.id,
+  length:Math.max(30,Math.hypot(pb.x-pa.x,pb.y-pa.y))
+ });
+}
+
+function simulatePhysics(dt) {
+ if(!running) return;
+
+ for(const r of ropes) {
+  const a = nodes.find(n=>n.id===r.a);
+  const b = nodes.find(n=>n.id===r.b);
+
+  if(!a || !b) continue;
+
+  const pa = ropePoints.get(a.id);
+  const pb = ropePoints.get(b.id);
+
+  if(!pa || !pb) continue;
+
+  const fixedA = a.type === "anchor";
+  const fixedB = b.type === "anchor";
+
+  if(!fixedA) {
+   pa.vy += 500*dt;
+   pa.x += pa.vx*dt;
+   pa.y += pa.vy*dt;
+   pa.vx *= .995;
+   pa.vy *= .995;
+  }
+
+  if(!fixedB) {
+   pb.vy += 500*dt;
+   pb.x += pb.vx*dt;
+   pb.y += pb.vy*dt;
+   pb.vx *= .995;
+   pb.vy *= .995;
+  }
+
+  for(let i=0;i<8;i++) {
+   const dx = pb.x-pa.x;
+   const dy = pb.y-pa.y;
+   const d = Math.hypot(dx,dy) || 1;
+   const diff = (d-r.length)/d*.5;
+
+   if(!fixedA) {
+    pa.x += dx*diff;
+    pa.y += dy*diff;
+   }
+
+   if(!fixedB) {
+    pb.x -= dx*diff;
+    pb.y -= dy*diff;
+   }
+  }
+
+  if(!fixedA) {
+   a.x = pa.x;
+   a.y = pa.y;
+  }
+
+  if(!fixedB) {
+   b.x = pb.x;
+   b.y = pb.y;
+  }
+ }
+}
+
+function drawRopes() {
+ if(mode !== "physics") return;
+
+ ropes.forEach(r => {
+  const a = nodes.find(n=>n.id===r.a);
+  const b = nodes.find(n=>n.id===r.b);
+
+  if(!a || !b) return;
+
+  const pa = screen({x:a.x,y:a.y});
+  const pb = screen({x:b.x,y:b.y});
+
+  const dx = pb.x-pa.x;
+  const dy = pb.y-pa.y;
+
+  const sag = running ? Math.max(10,Math.abs(dx)*.15) : 0;
+
+  ctx.beginPath();
+  ctx.moveTo(pa.x,pa.y);
+
+  ctx.quadraticCurveTo(
+   (pa.x+pb.x)/2,
+   (pa.y+pb.y)/2+sag,
+   pb.x,
+   pb.y
+  );
+
+  ctx.strokeStyle = "#a4f06b";
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+ });
+}
+
+/* --------------------------------
+   DRAWING
+-------------------------------- */
+
+function drawGrid() {
+ const step = 30*scale;
+
+ ctx.strokeStyle = "#202630";
+ ctx.lineWidth = 1;
+
+ const sx = ((offset.x%step)+step)%step;
+ const sy = ((offset.y%step)+step)%step;
+
+ for(let x=sx;x<canvas.clientWidth;x+=step) {
+  ctx.beginPath();
+  ctx.moveTo(x,0);
+  ctx.lineTo(x,canvas.clientHeight);
+  ctx.stroke();
+ }
+
+ for(let y=sy;y<canvas.clientHeight;y+=step) {
+  ctx.beginPath();
+  ctx.moveTo(0,y);
+  ctx.lineTo(canvas.clientWidth,y);
+  ctx.stroke();
+ }
+}
+
+function drawGate(n) {
+ const p = screen({x:n.x,y:n.y});
+
+ ctx.save();
+ ctx.translate(p.x,p.y);
+ ctx.scale(scale,scale);
+
+ ctx.strokeStyle = selected===n ? "#a4f06b" : "#d0d9e5";
+ ctx.fillStyle = "#101318";
+ ctx.lineWidth = 2;
+ ctx.lineCap = "round";
+ ctx.lineJoin = "round";
+
+ ctx.beginPath();
+
+ if(n.type==="and" || n.type==="nand") {
+  ctx.moveTo(-22,-23);
+  ctx.lineTo(0,-23);
+  ctx.arc(0,0,23,-Math.PI/2,Math.PI/2);
+  ctx.lineTo(-22,23);
+  ctx.closePath();
+ } else {
+  ctx.moveTo(-22,-23);
+  ctx.quadraticCurveTo(-6,0,-22,23);
+  ctx.quadraticCurveTo(6,23,24,0);
+  ctx.quadraticCurveTo(6,-23,-22,-23);
+  ctx.closePath();
+
+  if(n.type==="xor" || n.type==="xnor") {
+   ctx.moveTo(-29,-23);
+   ctx.quadraticCurveTo(-13,0,-29,23);
+  }
+ }
+
+ ctx.fill();
+ ctx.stroke();
+
+ if(["nand","nor","xnor"].includes(n.type)) {
+  ctx.beginPath();
+  ctx.arc(29,0,5,0,Math.PI*2);
+  ctx.fill();
+  ctx.stroke();
+ }
+
+ if(n.type==="not") {
+  ctx.beginPath();
+  ctx.moveTo(-22,0);
+  ctx.lineTo(-5,0);
+  ctx.moveTo(34,0);
+  ctx.lineTo(42,0);
+  ctx.stroke();
+ } else {
+  ctx.beginPath();
+  ctx.moveTo(24,0);
+  ctx.lineTo(42,0);
+  ctx.stroke();
+ }
+
+ ctx.beginPath();
+ ctx.moveTo(-42,-12);
+ ctx.lineTo(-22,-12);
+
+ if(gateInputCount(n)===2) {
+  ctx.moveTo(-42,12);
+  ctx.lineTo(-22,12);
+ }
+
+ ctx.stroke();
+
+ ctx.fillStyle = "#aab6c5";
+ ctx.font = "9px system-ui";
+ ctx.textAlign = "center";
+ ctx.fillText(n.type.toUpperCase(),0,43);
+
+ ctx.font = "8px system-ui";
+ ctx.textAlign = "left";
+ ctx.fillText("A",-40,-15);
+
+ if(gateInputCount(n)===2) {
+  ctx.fillText("B",-40,25);
+ }
+
+ ctx.textAlign = "right";
+ ctx.fillText("Y",43,-6);
+
+ ctx.restore();
+}
+
+function drawSymbol(type) {
+ const line = (x1,y1,x2,y2) => {
+  ctx.beginPath();
+  ctx.moveTo(x1,y1);
+  ctx.lineTo(x2,y2);
+  ctx.stroke();
+ };
+
+ if(type==="battery") {
+  line(-30,0,-9,0);
+  line(9,0,30,0);
+  line(-9,-15,-9,15);
+  line(9,-8,9,8);
+ } else if(type==="resistor") {
+  line(-34,0,-24,0);
+  line(24,0,34,0);
+
+  ctx.beginPath();
+  ctx.moveTo(-24,0);
+  ctx.lineTo(-16,-9);
+  ctx.lineTo(-8,9);
+  ctx.lineTo(0,-9);
+  ctx.lineTo(8,9);
+  ctx.lineTo(16,-9);
+  ctx.lineTo(24,0);
+  ctx.stroke();
+ } else if(type==="led" || type==="diode") {
+  line(-34,0,-13,0);
+  line(13,0,34,0);
+
+  ctx.beginPath();
+  ctx.moveTo(-13,-14);
+  ctx.lineTo(13,0);
+  ctx.lineTo(-13,14);
+  ctx.closePath();
+  ctx.stroke();
+
+  line(13,-14,13,14);
+
+  if(type==="led") {
+   line(2,-17,12,-27);
+   line(9,-27,12,-27);
+   line(12,-27,12,-24);
+  }
+ } else if(type==="switch") {
+  line(-32,0,-16,0);
+  line(-16,0,12,-16);
+  line(16,0,32,0);
+
+  ctx.beginPath();
+  ctx.arc(-16,0,3,0,Math.PI*2);
+  ctx.arc(16,0,3,0,Math.PI*2);
+  ctx.stroke();
+ } else if(type==="capacitor") {
+  line(-30,0,-7,0);
+  line(7,0,30,0);
+  line(-7,-16,-7,16);
+  line(7,-16,7,16);
+ } else if(type==="ground") {
+  line(0,-18,0,-4);
+  line(-17,-4,17,-4);
+  line(-11,3,11,3);
+  line(-5,10,5,10);
+ } else if(type==="computer") {
+  ctx.strokeRect(-25,-20,50,32);
+  line(0,12,0,20);
+  line(-12,20,12,20);
+ } else if(type==="router") {
+  ctx.strokeRect(-25,-5,50,20);
+  line(-16,-5,-16,-23);
+  line(16,-5,16,-23);
+ } else if(type==="netswitch") {
+  ctx.strokeRect(-28,-15,56,30);
+
+  for(let x=-17;x<=17;x+=11) {
+   ctx.beginPath();
+   ctx.arc(x,0,2,0,Math.PI*2);
+   ctx.stroke();
+  }
+ } else if(type==="server") {
+  ctx.strokeRect(-21,-23,42,17);
+  ctx.strokeRect(-21,6,42,17);
+
+  ctx.beginPath();
+  ctx.arc(-12,-14,2,0,Math.PI*2);
+  ctx.arc(-12,15,2,0,Math.PI*2);
+  ctx.stroke();
+ } else if(type==="anchor") {
+  line(0,-22,0,14);
+  line(-15,-6,15,-6);
+
+  ctx.beginPath();
+  ctx.arc(0,-22,5,0,Math.PI*2);
+  ctx.stroke();
+ } else if(type==="weight") {
+  ctx.beginPath();
+  ctx.moveTo(-17,-10);
+  ctx.lineTo(17,-10);
+  ctx.lineTo(23,17);
+  ctx.lineTo(-23,17);
+  ctx.closePath();
+  ctx.stroke();
+ } else {
+  ctx.beginPath();
+  ctx.arc(0,0,8,0,Math.PI*2);
+  ctx.stroke();
+ }
+}
+
+function drawSimpleNode(n) {
+ const p = screen({x:n.x,y:n.y});
+
+ ctx.save();
+ ctx.translate(p.x,p.y);
+ ctx.scale(scale,scale);
+
+ let active = false;
+
+ if(n.type==="input") active = !!n.value;
+ if(n.type==="output") active = logicValue(n);
+ if(n.type==="led") active = running && electronicsPowered(n);
+
+ const color = active
+  ? "#a4f06b"
+  : selected===n ? "#a4f06b" : "#cbd5e1";
+
+ ctx.strokeStyle = color;
+ ctx.fillStyle = "#171c23";
+ ctx.lineWidth = 2;
+ ctx.lineCap = "round";
+ ctx.lineJoin = "round";
+
+ if(n.type==="input" || n.type==="output") {
+  ctx.beginPath();
+  ctx.arc(0,0,16,0,Math.PI*2);
+  ctx.fill();
+  ctx.stroke();
+
+  if(n.type==="input") {
+   ctx.beginPath();
+   ctx.moveTo(-6,0);
+   ctx.lineTo(6,0);
+   ctx.moveTo(0,-6);
+   ctx.lineTo(0,6);
+   ctx.stroke();
+  } else {
+   ctx.beginPath();
+   ctx.arc(0,0,6,0,Math.PI*2);
+   ctx.stroke();
+  }
+
+  ctx.fillStyle = "#cbd5e1";
+  ctx.font = "9px system-ui";
+  ctx.textAlign = "center";
+  ctx.fillText(n.type.toUpperCase(),0,31);
+ } else {
+  drawSymbol(n.type);
+
+  ctx.fillStyle = "#cbd5e1";
+  ctx.font = "9px system-ui";
+  ctx.textAlign = "center";
+  ctx.fillText(n.type.toUpperCase(),0,42);
+ }
+
+ ctx.restore();
+}
+
+function drawNodes() {
+ nodes.forEach(n => {
+  if(isGate(n)) drawGate(n);
+  else drawSimpleNode(n);
+
+  for(let i=0;i<inputCount(n);i++) {
+   const p = screen(port(n,"in",i));
+
+   ctx.beginPath();
+   ctx.arc(p.x,p.y,4,0,Math.PI*2);
+   ctx.fillStyle = "#70b7ff";
+   ctx.fill();
+  }
+
+  if(outputAllowed(n)) {
+   const p = screen(port(n,"out"));
+
+   ctx.beginPath();
+   ctx.arc(p.x,p.y,4,0,Math.PI*2);
+   ctx.fillStyle = "#a4f06b";
+   ctx.fill();
+  }
+ });
+}
+
+function drawWires() {
+ wires.forEach(w => {
+  const a = source(w);
+  const b = target(w);
+
+  if(!a || !b) return;
+
+  const p1 = screen(port(a,"out"));
+  const p2 = screen(port(b,"in",w.input));
+  const dx = Math.max(40,Math.abs(p2.x-p1.x)*.45);
+
+  ctx.beginPath();
+  ctx.moveTo(p1.x,p1.y);
+  ctx.bezierCurveTo(
+   p1.x+dx,p1.y,
+   p2.x-dx,p2.y,
+   p2.x,p2.y
+  );
+
+  let active = false;
+
+  if(mode==="logic" && running) active = logicValue(a);
+  if(mode==="electronics" && running) active = electronicsPowered(b);
+
+  ctx.strokeStyle = selectedWire===w
+   ? "#ffffff"
+   : active ? "#a4f06b" : "#657181";
+
+  ctx.lineWidth = selectedWire===w ? 3.5 : active ? 2.7 : 2;
+  ctx.stroke();
+
+  if(mode==="network" && running) {
+   const t = (animationTime*.00025+w.id*.19)%1;
+   const mt = 1-t;
+
+   const x =
+    mt**3*p1.x +
+    3*mt*mt*t*(p1.x+dx) +
+    3*mt*t*t*(p2.x-dx) +
+    t**3*p2.x;
+
+   const y =
+    mt**3*p1.y +
+    3*mt*mt*t*p1.y +
+    3*mt*t*t*p2.y +
+    t**3*p2.y;
+
+   ctx.beginPath();
+   ctx.arc(x,y,3.5,0,Math.PI*2);
+   ctx.fillStyle = "#a4f06b";
+   ctx.fill();
+  }
+ });
+
+ if(connectFrom) {
+  const p = screen(port(connectFrom,"out"));
+
+  ctx.beginPath();
+  ctx.moveTo(p.x,p.y);
+  ctx.lineTo(pointer.x,pointer.y);
+  ctx.setLineDash([5,5]);
+  ctx.strokeStyle = "#a4f06b";
+  ctx.stroke();
+  ctx.setLineDash([]);
+ }
+}
+
+function draw() {
+ const dpr = window.devicePixelRatio || 1;
+ const w = stage.clientWidth;
+ const h = stage.clientHeight;
+
+ if(
+  canvas.width !== Math.round(w*dpr) ||
+  canvas.height !== Math.round(h*dpr)
+ ) {
+  canvas.width = Math.round(w*dpr);
+  canvas.height = Math.round(h*dpr);
+ }
+
+ ctx.setTransform(dpr,0,0,dpr,0,0);
+ ctx.clearRect(0,0,w,h);
+
+ drawGrid();
+ drawWires();
+ drawRopes();
+ drawNodes();
+
+ zoomLabel.textContent = Math.round(scale*100)+"%";
+}
+
+/* --------------------------------
+   ZOOM AND PAN
+-------------------------------- */
+
+function zoomAt(factor,x=stage.clientWidth/2,y=stage.clientHeight/2) {
+ const old = scale;
+
+ scale = Math.max(.25,Math.min(3,scale*factor));
+
+ offset.x = x-(x-offset.x)*(scale/old);
+ offset.y = y-(y-offset.y)*(scale/old);
+
+ draw();
+}
+
+document.querySelector("#zoomIn").onclick = () => zoomAt(1.2);
+document.querySelector("#zoomOut").onclick = () => zoomAt(1/1.2);
+
+document.querySelector("#resetView").onclick = () => {
+ scale = 1;
+ offset = {x:0,y:0};
+ draw();
+};
+
+canvas.addEventListener("wheel",e => {
+ e.preventDefault();
+
+ const rect = canvas.getBoundingClientRect();
+
+ zoomAt(
+  e.deltaY<0 ? 1.12 : 1/1.12,
+  e.clientX-rect.left,
+  e.clientY-rect.top
+ );
+},{passive:false});
+
+/* --------------------------------
+   INSPECTOR
+-------------------------------- */
+
+function updateInspector() {
+ if(selectedWire) {
+  const a = source(selectedWire);
+  const b = target(selectedWire);
+
+  inspector.innerHTML = `
+   <h3>WIRE CONNECTION</h3>
+   <p>From: ${a?.name || "?"}<br>To: ${b?.name || "?"}</p>
+   <button class="action wide" id="removeWire">Delete wire</button>
+  `;
+
+  document.querySelector("#removeWire").onclick = () => {
+   wires = wires.filter(w=>w!==selectedWire);
+   selectedWire = null;
+   updateInspector();
+   draw();
+  };
+
+  return;
+ }
+
+ if(!selected) {
+  inspector.innerHTML = "<p>Select a component or wire.</p>";
+  return;
+ }
+
+ const n = selected;
+
+ let html = `
+  <h3>${n.type.toUpperCase()}</h3>
+  <div class="property">
+   <label>NAME</label>
+   <input id="name" value="${n.name}">
+  </div>
+ `;
+
+ if(n.type==="input" || n.type==="switch") {
+  html += `
+   <div class="property">
+    <label>${n.type==="input"?"INPUT VALUE":"SWITCH"}</label>
+    <select id="value">
+     <option value="false">${n.type==="input"?"LOW (0)":"OPEN"}</option>
+     <option value="true">${n.type==="input"?"HIGH (1)":"CLOSED"}</option>
+    </select>
+   </div>
+  `;
+ }
+
+ if(n.type==="battery") {
+  html += `
+   <div class="property">
+    <label>VOLTAGE (V)</label>
+    <input id="voltage" type="number" min="0" max="24" value="${n.voltage}">
+   </div>
+  `;
+ }
+
+ if(n.type==="resistor") {
+  html += `
+   <div class="property">
+    <label>RESISTANCE (OHMS)</label>
+    <input id="resistance" type="number" min="1" value="${n.resistance}">
+   </div>
+  `;
+ }
+
+ if(n.type==="weight") {
+  html += `
+   <div class="property">
+    <label>MASS</label>
+    <input id="mass" type="number" min=".1" value="${n.mass}">
+   </div>
+  `;
+ }
+
+ if(n.type==="output") {
+  html += `
+   <div class="property">
+    <label>OUTPUT STATE</label>
+    <div>${running?(logicValue(n)?"HIGH (1)":"LOW (0)"):"NOT RUNNING"}</div>
+   </div>
+  `;
+ }
+
+ html += `
+  <p>Position: ${Math.round(n.x)}, ${Math.round(n.y)}</p>
+  <button class="action wide" id="deleteNode">Delete component</button>
+ `;
+
+ inspector.innerHTML = html;
+
+ function bind(id,fn) {
+  const el = document.getElementById(id);
+
+  if(el) {
+   el.addEventListener("change",() => {
+    fn(el.value);
+    draw();
+   });
+  }
+ }
+
+ bind("name",v=>n.name=v);
+ bind("value",v=>n.value=v==="true");
+ bind("voltage",v=>n.voltage=Math.max(0,Number(v)||0));
+ bind("resistance",v=>n.resistance=Math.max(1,Number(v)||1));
+ bind("mass",v=>n.mass=Math.max(.1,Number(v)||.1));
+
+ document.querySelector("#deleteNode").onclick = deleteSelected;
+}
+
+function deleteSelected() {
+ if(selected) {
+  const id = selected.id;
+
+  nodes = nodes.filter(n=>n.id!==id);
+  wires = wires.filter(w=>w.from!==id&&w.to!==id);
+  ropePoints.delete(id);
+  ropes = ropes.filter(r=>r.a!==id&&r.b!==id);
+ }
+
+ if(selectedWire) {
+  wires = wires.filter(w=>w!==selectedWire);
+ }
+
+ selected = null;
+ selectedWire = null;
+
+ updateInspector();
+ draw();
+}
+
+/* --------------------------------
+   MOUSE INTERACTION
+-------------------------------- */
+
+canvas.addEventListener("pointerdown",e => {
+ canvas.setPointerCapture(e.pointerId);
+
+ const p = worldFromEvent(e);
+
+ pointer = {x:e.offsetX,y:e.offsetY};
+ lastPointer = pointer;
+
+ if(e.button===1 || spaceDown) {
+  panning = true;
+  return;
+ }
+
+ const out = findPort(p,"out");
+
+ if(out) {
+  connectFrom = out.node;
+  return;
+ }
+
+ const inside = findPort(p,"in");
+
+ if(inside) {
+  const w = incoming(inside.node,inside.index);
+
+  if(w) {
+   selectedWire = w;
+   selected = null;
+   updateInspector();
+   draw();
+  }
+
+  return;
+ }
+
+ const n = hitNode(p);
+
+ if(n) {
+  selected = n;
+  selectedWire = null;
+  dragNode = n;
+  updateInspector();
+ } else {
+  selectedWire = hitWire(p);
+  selected = null;
+  updateInspector();
+ }
+
+ draw();
+});
+
+canvas.addEventListener("pointermove",e => {
+ pointer = {x:e.offsetX,y:e.offsetY};
+
+ const p = worldFromEvent(e);
+
+ if(panning) {
+  offset.x += e.offsetX-lastPointer.x;
+  offset.y += e.offsetY-lastPointer.y;
+ } else if(dragNode && !connectFrom) {
+  const dx = p.x-dragNode.x;
+  const dy = p.y-dragNode.y;
+
+  dragNode.x = p.x;
+  dragNode.y = p.y;
+
+  const rp = ropePoints.get(dragNode.id);
+
+  if(rp) {
+   rp.x += dx;
+   rp.y += dy;
+  }
+ }
+
+ lastPointer = {x:e.offsetX,y:e.offsetY};
+ draw();
+});
+
+canvas.addEventListener("pointerup",e => {
+ if(connectFrom) {
+  const targetPort = findPort(worldFromEvent(e),"in");
+
+  if(targetPort) {
+   const ok = connect(connectFrom,targetPort.node,targetPort.index);
+
+   statusEl.textContent = ok
+    ? "CONNECTED"
+    : "INVALID CONNECTION";
+  } else {
+   statusEl.textContent = "CONNECTION CANCELLED";
+  }
+ }
+
+ connectFrom = null;
+ dragNode = null;
+ panning = false;
+
+ draw();
+});
+
+canvas.addEventListener("pointercancel",() => {
+ connectFrom = null;
+ dragNode = null;
+ panning = false;
+ draw();
+});
+
+window.addEventListener("keydown",e => {
+ if(e.code==="Space") {
+  spaceDown = true;
+  e.preventDefault();
+ }
+
+ if((e.key==="Delete" || e.key==="Backspace") && (selected || selectedWire)) {
+  deleteSelected();
+ }
+
+ if(e.key==="Escape") {
+  connectFrom = null;
+  draw();
+ }
+});
+
+window.addEventListener("keyup",e => {
+ if(e.code==="Space") spaceDown = false;
+});
+
+/* --------------------------------
+   RUN / PAUSE / CLEAR
+-------------------------------- */
+
+function updateRun() {
+ document.querySelector("#run").textContent = running ? "Ⅱ Pause" : "▶ Run";
+
+ statusEl.textContent = running
+  ? "SIMULATION RUNNING"
+  : "READY";
+
+ updateInspector();
+}
+
+document.querySelector("#run").onclick = () => {
+ running = !running;
+
+ if(running && mode==="physics") {
+  ropes = [];
+
+  wires.forEach(w => {
+   createRope(source(w),target(w));
+  });
+ }
+
+ updateRun();
+ draw();
+};
+
+document.querySelector("#clear").onclick = () => {
+ nodes = [];
+ wires = [];
+ ropes = [];
+
+ ropePoints.clear();
+
+ selected = null;
+ selectedWire = null;
+ running = false;
+
+ updateRun();
+ updateInspector();
+ draw();
+};
+
+document.querySelectorAll(".mode").forEach(btn => {
+ btn.onclick = () => {
+  mode = btn.dataset.mode;
+
+  document.querySelectorAll(".mode").forEach(b => {
+   b.classList.toggle("active",b===btn);
+  });
+
+  nodes = [];
+  wires = [];
+  ropes = [];
+
+  ropePoints.clear();
+
+  selected = null;
+  selectedWire = null;
+  running = false;
+
+  updateRun();
+  buildPalette();
+  updateInspector();
+  draw();
+
+  statusEl.textContent = mode.toUpperCase()+" MODE";
+ };
+});
+
+/* --------------------------------
+   MAIN ANIMATION LOOP
+-------------------------------- */
+
+function frame(time) {
+ const dt = Math.min(.04,(time-lastFrame)/1000 || .016);
+
+ lastFrame = time;
+ animationTime = time;
+
+ if(mode==="physics" && running) {
+  simulatePhysics(dt);
+ }
+
+ if(mode==="network" && running) {
+  statusEl.textContent = networkReport().split("\n")[0];
+ }
+
+ draw();
+
+ requestAnimationFrame(frame);
+}
+
+/* --------------------------------
+   START
+-------------------------------- */
+
+window.addEventListener("resize",draw);
+
+buildPalette();
+updateInspector();
+draw();
+
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
